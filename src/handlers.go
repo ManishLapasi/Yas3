@@ -22,12 +22,11 @@ func (s *Server) storeChunks(part io.Reader, fileName string) (int, error) {
 	var Err error = nil
 	numChunks := 0
 	chunkSize := s.config.Chunksize << 20
-	bufPool := make(chan []byte, s.config.MaxConcurrency)
-	for range s.config.MaxConcurrency {
-		bufPool <- make([]byte, chunkSize)
-	}
+	pool := sync.Pool{New: func() any { return make([]byte, chunkSize) }}
+	sem := make(chan struct{}, s.config.MaxConcurrency)
 	for {
-		buf := <-bufPool 
+		sem <- struct{}{}
+		buf := pool.Get().([]byte) 
 		n, err := io.ReadFull(part, buf)
 		if err != io.EOF && err != io.ErrUnexpectedEOF && err != nil {
 			fmt.Printf("%v\n", err)
@@ -40,7 +39,8 @@ func (s *Server) storeChunks(part io.Reader, fileName string) (int, error) {
 		wg.Add(1)
 		go func(chunkPath string, buf []byte, n int) {
 			defer wg.Done()
-			defer func() { bufPool <- buf }() 
+			defer func() { <-sem }()
+			defer pool.Put(buf)
 			chunk, err := os.Create(chunkPath)
 			if err != nil {
 				mu.Lock()
