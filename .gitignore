@@ -1,2 +1,5 @@
 .env
 store/**
+**/*.txt
+**/*.log
+**/*.bin
