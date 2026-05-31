@@ -82,6 +82,39 @@ func (s *Server) baseHandler(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "Hello there!")
 }
 
+func (s *Server) storeChunks(part io.Reader, fileName string) error {
+	numChunks := 0
+	chunkSize := 10 << 20
+	buf := make([]byte, chunkSize)
+
+	for i:=0;;i++{
+		n, err := io.ReadFull(part, buf)
+		if err != io.EOF && err != io.ErrUnexpectedEOF && err != nil {
+			return err
+		}
+		if n == 0 {
+			break
+		}
+		chunkPath := fmt.Sprintf("%v/%v.%v", s.config.Store, fileName, numChunks)
+		chunk, createErr := os.Create(chunkPath)
+		if createErr != nil {
+			return err
+		}
+		_, writeErr := chunk.Write(buf[:n])
+		if writeErr != nil {
+			return err
+		}
+		chunk.Close()
+		numChunks += 1
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			fmt.Println("Reached end of input!")
+			break
+		}
+	}
+	return nil
+
+}
+
 func (s *Server) storeHandler(w http.ResponseWriter, r *http.Request) {
 	reader, err := r.MultipartReader()
 	if err != nil {
@@ -89,9 +122,6 @@ func (s *Server) storeHandler(w http.ResponseWriter, r *http.Request) {
 		fmt.Printf("%v\n", err)
 		return
 	}
-	numChunks := 0
-	chunkSize := 5 << 20
-	buf := make([]byte, chunkSize)
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
@@ -101,36 +131,10 @@ func (s *Server) storeHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Failed to read part", http.StatusBadRequest)
 			return
 		}
-		for i:=0;;i++{
-			n, err := io.ReadFull(part, buf)
-			if err != io.EOF && err != io.ErrUnexpectedEOF && err != nil {
-				http.Error(w, "Failed to read buf", http.StatusBadRequest)
-				fmt.Printf("%v\n", err)
-				return
-			}
-			if n == 0 {
-				break
-			}
-			chunkPath := fmt.Sprintf("%v/%v.%v", s.config.Store, part.FileName(), numChunks)
-			chunk, createErr := os.Create(chunkPath)
-			if createErr != nil {
-				http.Error(w, "Failed to create file part", http.StatusInternalServerError)
-				fmt.Printf("%v\n", createErr)
-				return
-			} else {
-				fmt.Printf("Successfully created destination chunk %v\n", chunkPath)
-			}
-			_, writeErr := chunk.Write(buf[:n])
-			if writeErr != nil {
-				http.Error(w, "Failed to write buf to chunk", http.StatusInternalServerError)
-				return
-			}
-			chunk.Close()
-			numChunks += 1
-			if err == io.EOF || err == io.ErrUnexpectedEOF {
-				fmt.Println("Reached end of input!")
-				break
-			}
+		err = s.storeChunks(part, part.FileName())
+		if err != nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
 		}
 	}
 	fmt.Fprintf(w, "Successfully uploaded file!")
