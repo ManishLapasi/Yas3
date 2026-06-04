@@ -1,5 +1,11 @@
 package main
 
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
 type Config struct {
 	Host string `json:"host" ini:"host"`
 	Port int `json:"port" ini:"port"`
@@ -31,6 +37,15 @@ type Metadata struct {
 type Server struct {
 	metadata Metadata 
 	config Config
+}
+
+type File struct {
+	FileId uuid.UUID `json:"fileId"`
+	Name string `json:"name"`
+	Size int64 `json:"size"`
+	NumChunks int `json:"numChunks"`
+	Status string `json:"status"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 type Chunk struct {

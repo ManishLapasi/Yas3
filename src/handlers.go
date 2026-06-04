@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 
+	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -18,17 +21,39 @@ func (s *Server) baseHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) storeChunks(part io.Reader, fileName string) (int, error) {
+func (s *Server) fileInfoHandler(w http.ResponseWriter, r *http.Request) {
+	req := struct {
+		FileId uuid.UUID `json:"fileId"`
+	}{}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Bad request", http.StatusBadRequest)
+		return
+	}
+	file, err := getFileStatus(context.Background(), req.FileId)
+	if err != nil {
+		fmt.Println(err)
+		http.Error(w, "Backend server error", http.StatusInternalServerError)
+		return
+	}
+	if err := json.NewEncoder(w).Encode(file); err != nil {
+		fmt.Println(err)
+		http.Error(w, "Backend server error", http.StatusInternalServerError)
+		return
+	}
+}
+
+func (s *Server) storeChunks(part io.Reader, fileName string, overwrite bool) (int, error) {
 	id, err := initializeFile(context.Background(), fileName)
 	if err != nil {
 		return 0, err
 	}
-	numChunks := 0
-	chunkSize := s.config.Chunksize << 20
-	bufPool := make(chan []byte, s.config.MaxConcurrency)
-	for range s.config.MaxConcurrency {
-		bufPool <- make([]byte, chunkSize)
+	if !overwrite {
+		if checkFileExists(context.Background(), fileName) {
+			return 0, fmt.Errorf("File already exists!")
+		}
 	}
+	numChunks := 0
 	var readErr error
 	var chunkInfo []Chunk
 	var m sync.Mutex
@@ -84,13 +109,14 @@ func (s *Server) storeChunks(part io.Reader, fileName string) (int, error) {
 	return numChunks, nil
 }
 
-func (s *Server) storeHandler(w http.ResponseWriter, r *http.Request) {
+func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 	reader, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, "Failed to read multipart", http.StatusBadRequest)
 		fmt.Printf("%v\n", err)
 		return
 	}
+	var overwrite bool
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
@@ -100,13 +126,29 @@ func (s *Server) storeHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Failed to read part", http.StatusBadRequest)
 			return
 		}
-		fmt.Printf("Reading part %v\n", part.FileName())
-		_, err = s.storeChunks(part, part.FileName())
-		if err != nil {
-			errString := fmt.Sprintf("Error while storing %v", err)
-			http.Error(w, errString, http.StatusInternalServerError)
-			return
-		}
+		switch part.FormName() {
+			case "overwrite":
+				buf := new(strings.Builder)
+				_, err := io.Copy(buf, part)
+				if err != nil {
+					http.Error(w, "Error while reading flag", http.StatusInternalServerError)
+					return
+				}
+				res, err := strconv.ParseBool(buf.String())
+				if err != nil {
+					http.Error(w, "Error while parsing flag", http.StatusBadRequest)
+					return
+				}
+				overwrite = res
+			case "file":
+				fmt.Printf("Reading part %v\n", part.FileName())
+				_, err = s.storeChunks(part, part.FileName(), overwrite)
+				if err != nil {
+					errString := fmt.Sprintf("Error while storing - %v", err)
+					http.Error(w, errString, http.StatusInternalServerError)
+					return
+				}
+			}
 	}
 	fmt.Fprintf(w, "Successfully uploaded file!")
 }

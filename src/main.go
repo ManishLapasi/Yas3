@@ -9,6 +9,7 @@ import (
 )
 
 var db *sql.DB
+var bufPool chan []byte
 
 func main() {
 	config, err := readSection[Config]("config.ini", "general") 
@@ -39,10 +40,16 @@ func main() {
     db.SetMaxOpenConns(dbConfig.MaxOpenConnections)
     db.SetMaxIdleConns(dbConfig.MaxIdleConnections)
     db.SetConnMaxLifetime(time.Duration(dbConfig.ConnectionLifetimeInMinutes) * time.Minute)
+	
+	bufPool = make(chan []byte, s.config.MaxConcurrency)
+	for range s.config.MaxConcurrency {
+		bufPool <- make([]byte, s.config.Chunksize << 20)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.baseHandler)
-	mux.HandleFunc("POST /upload", s.storeHandler)
+	mux.HandleFunc("POST /upload", s.uploadHandler)
+	mux.HandleFunc("POST /fileInfo", s.fileInfoHandler)
 	if err := http.ListenAndServe(fmt.Sprintf("%v:%v", s.config.Host, s.config.Port), mux); err != nil {
 		fmt.Printf("Server error %v\n", err)
 	}
