@@ -3,10 +3,15 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"database/sql"
+	_ "github.com/lib/pq"
+	"time"
 )
 
+var db *sql.DB
+
 func main() {
-	config, err := loadConfig()
+	config, err := readSection[Config]("config.ini", "general") 
 	if err != nil {
 		fmt.Printf("Error while loading config %v\n", err)
 		return
@@ -17,11 +22,28 @@ func main() {
 		Name: "YAS (Yet Another Store)",
 		Version: "0.1.0",
 	}}
+	
+	dbConfig, err := readSection[DBConfig]("config.ini", "db")
+	if err != nil {
+		fmt.Printf("Error while loading dbConfig %v\n", err)
+		return
+	}
+
+	dsn := fmt.Sprintf("postgresql://%v:%v@%v:%v/%v?sslmode=verify-full",dbConfig.Username, dbConfig.Password, dbConfig.Host, dbConfig.Port, dbConfig.Database)
+	
+	db, err = sql.Open("postgres", dsn)
+	if err != nil {
+		fmt.Printf("failed to connect database %v", err)
+	}
+
+    db.SetMaxOpenConns(dbConfig.MaxOpenConnections)
+    db.SetMaxIdleConns(dbConfig.MaxIdleConnections)
+    db.SetConnMaxLifetime(time.Duration(dbConfig.ConnectionLifetimeInMinutes) * time.Minute)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.baseHandler)
 	mux.HandleFunc("POST /upload", s.storeHandler)
-	if err := http.ListenAndServe(fmt.Sprintf("%v:%v", s.config.Hostname, s.config.Port), mux); err != nil {
+	if err := http.ListenAndServe(fmt.Sprintf("%v:%v", s.config.Host, s.config.Port), mux); err != nil {
 		fmt.Printf("Server error %v\n", err)
 	}
 }

@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
+	"sync"
+
 	"golang.org/x/sync/errgroup"
 )
 
@@ -18,6 +19,10 @@ func (s *Server) baseHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) storeChunks(part io.Reader, fileName string) (int, error) {
+	id, err := initializeFile(context.Background(), fileName)
+	if err != nil {
+		return 0, err
+	}
 	numChunks := 0
 	chunkSize := s.config.Chunksize << 20
 	bufPool := make(chan []byte, s.config.MaxConcurrency)
@@ -25,7 +30,10 @@ func (s *Server) storeChunks(part io.Reader, fileName string) (int, error) {
 		bufPool <- make([]byte, chunkSize)
 	}
 	var readErr error
+	var chunkInfo []Chunk
+	var m sync.Mutex
 	g, ctx := errgroup.WithContext(context.Background())
+	fmt.Println("Starting chunk stores")
 	loop: 
 		for {
 			select {
@@ -34,35 +42,22 @@ func (s *Server) storeChunks(part io.Reader, fileName string) (int, error) {
 				default:
 			}
 			buf := <-bufPool 
-			n, err := io.ReadFull(part, buf)
+			numBytes, err := io.ReadFull(part, buf)
 			if err != io.EOF && err != io.ErrUnexpectedEOF && err != nil {
 				fmt.Printf("%v\n", err)
 				bufPool <- buf
 				readErr = err
 				break loop	
 			}
-			if n == 0 {
+			if numBytes == 0 {
 				bufPool <- buf
 				break
 			}
-			chunkPath := fmt.Sprintf("%v/%v.%v", s.config.Store, fileName, numChunks)
-			b, nn, c := buf, n, chunkPath
-			g.Go(func() error {
-				defer func() { bufPool <- b}() 
-				chunk, err := os.Create(c)
-				if err != nil {
-					return err
-				}
-				defer chunk.Close()
-				_, err = chunk.Write(b[:nn])
-				if err != nil {
-					return err
-				}
-				return nil
-			})
-			
+			chunkName := fmt.Sprintf("%v.%v", fileName, numChunks)
+			chunkPath := fmt.Sprintf("%v/%v", s.config.Store, chunkName)
+			b, n, i, p, c, f := buf, numBytes, numChunks, chunkPath, chunkName, fileName 
+			g.Go(func() error { return s.writeChunk(bufPool, b, n, i, p, c, f, &chunkInfo, &m) })
 			numChunks += 1
-			
 			if err == io.EOF || err == io.ErrUnexpectedEOF {
 				fmt.Println("Reached end of input!")
 				break
@@ -73,6 +68,18 @@ func (s *Server) storeChunks(part io.Reader, fileName string) (int, error) {
 	}
 	if readErr != nil {
 		return numChunks, readErr
+	}
+	err = addChunks(context.Background(), id, &chunkInfo)
+	if err != nil {
+		return numChunks, err
+	}
+	fileSize := int64(0)
+	for _, x := range chunkInfo {
+		fileSize += int64(x.chunksize)
+	}
+	err = updateFileStatus(context.Background(), id, "complete", fileSize, numChunks)
+	if err != nil {
+		return numChunks, err
 	}
 	return numChunks, nil
 }
