@@ -1,4 +1,5 @@
-.env
+*.env
+*.ini
 store/**
 **/*.txt
 **/*.log
