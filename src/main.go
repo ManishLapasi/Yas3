@@ -41,15 +41,16 @@ func main() {
     db.SetMaxIdleConns(dbConfig.MaxIdleConnections)
     db.SetConnMaxLifetime(time.Duration(dbConfig.ConnectionLifetimeInMinutes) * time.Minute)
 	
-	bufPool = make(chan []byte, s.config.MaxConcurrency)
-	for range s.config.MaxConcurrency {
+	bufPool = make(chan []byte, s.config.MaxUploadConcurrency)
+	for range s.config.MaxUploadConcurrency {
 		bufPool <- make([]byte, s.config.Chunksize << 20)
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.baseHandler)
-	mux.HandleFunc("POST /upload", s.uploadHandler)
 	mux.HandleFunc("POST /fileInfo", s.fileInfoHandler)
+	mux.HandleFunc("POST /upload", s.uploadHandler)
+	mux.HandleFunc("POST /download", s.downloadHandler)
 	if err := http.ListenAndServe(fmt.Sprintf("%v:%v", s.config.Host, s.config.Port), mux); err != nil {
 		fmt.Printf("Server error %v\n", err)
 	}

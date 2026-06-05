@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS yas.chunks (
     file_id     UUID NOT NULL,
     chunk_index INTEGER NOT NULL,
     store_loc   TEXT NOT NULL,
+    chunk_size  BIGINT NOT NULL DEFAULT 0,
     checksum    TEXT,
     PRIMARY KEY (file_id, chunk_index),
     FOREIGN KEY (file_id) REFERENCES yas.files(id) ON DELETE CASCADE

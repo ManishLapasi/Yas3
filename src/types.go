@@ -2,7 +2,6 @@ package main
 
 import (
 	"time"
-
 	"github.com/google/uuid"
 )
 
@@ -11,7 +10,8 @@ type Config struct {
 	Port int `json:"port" ini:"port"`
 	Store string `json:"store" ini:"store"`
 	Chunksize int `json:"chunksize" ini:"chunksize"`
-	MaxConcurrency int `json:"maxconcurrency" ini:"maxconcurrency"`
+	MaxUploadConcurrency int `json:"maxuploadconcurrency" ini:"maxuploadconcurrency"`
+	MaxDownloadConcurrencyPerFile int `json:"maxdownloadconcurrencyperfile" ini:"maxdownloadconcurrencyperfile"`
 }
 
 type DBConfig struct {
@@ -49,10 +49,9 @@ type File struct {
 }
 
 type Chunk struct {
-	filename string
-	chunkindex int
-	chunkname string
-	chunkpath string
-	chunksize int
-	checksum uint64 
+	FileId uuid.UUID `json:"fileId"`
+	ChunkIndex int `json:"chunkIndex"`
+	StoreLoc string `json:"storeLoc"`
+	ChunkSize int `json:"chunkSize"`
+	Checksum uint64 `json:"checksum"`
 }

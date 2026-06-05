@@ -44,14 +44,18 @@ func (s *Server) fileInfoHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) storeChunks(part io.Reader, fileName string, overwrite bool) (int, error) {
+	if !overwrite {
+		exists, err := checkFileExists(context.Background(), fileName)			
+		if err != nil {
+			return 0, fmt.Errorf("Backend server error")
+		}
+		if exists {
+			return 0, fmt.Errorf("File already exists!")
+		}
+	}
 	id, err := initializeFile(context.Background(), fileName)
 	if err != nil {
 		return 0, err
-	}
-	if !overwrite {
-		if checkFileExists(context.Background(), fileName) {
-			return 0, fmt.Errorf("File already exists!")
-		}
 	}
 	numChunks := 0
 	var readErr error
@@ -80,8 +84,8 @@ func (s *Server) storeChunks(part io.Reader, fileName string, overwrite bool) (i
 			}
 			chunkName := fmt.Sprintf("%v.%v", fileName, numChunks)
 			chunkPath := fmt.Sprintf("%v/%v", s.config.Store, chunkName)
-			b, n, i, p, c, f := buf, numBytes, numChunks, chunkPath, chunkName, fileName 
-			g.Go(func() error { return s.writeChunk(bufPool, b, n, i, p, c, f, &chunkInfo, &m) })
+			b, n, i, p, c := buf, numBytes, numChunks, chunkPath, chunkName
+			g.Go(func() error { return s.writeChunk(bufPool, b, n, i, p, c, id, &chunkInfo, &m) })
 			numChunks += 1
 			if err == io.EOF || err == io.ErrUnexpectedEOF {
 				fmt.Println("Reached end of input!")
@@ -94,19 +98,58 @@ func (s *Server) storeChunks(part io.Reader, fileName string, overwrite bool) (i
 	if readErr != nil {
 		return numChunks, readErr
 	}
-	err = addChunks(context.Background(), id, &chunkInfo)
+	err = addChunkRecords(context.Background(), &chunkInfo)
 	if err != nil {
 		return numChunks, err
 	}
 	fileSize := int64(0)
 	for _, x := range chunkInfo {
-		fileSize += int64(x.chunksize)
+		fileSize += int64(x.ChunkSize)
 	}
 	err = updateFileStatus(context.Background(), id, "complete", fileSize, numChunks)
 	if err != nil {
 		return numChunks, err
 	}
 	return numChunks, nil
+}
+
+func (s *Server) retrieveChunks(w http.ResponseWriter, filename string, chunkInfo *[]Chunk) {
+	numChunks := len(*chunkInfo)
+	queue := make(chan chan []byte, s.config.MaxDownloadConcurrencyPerFile)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(s.config.MaxDownloadConcurrencyPerFile + 1)
+	g.Go(func() error {
+		defer close(queue)
+		for i := 0; i < numChunks; i++ {
+			res := make(chan []byte, 1)
+			select {
+				case queue <- res:
+				case <- ctx.Done():
+					return ctx.Err()
+			}
+			g.Go(func() error { 
+				defer close(res)
+				return s.readChunk(ctx, res, (*chunkInfo)[i]) 
+			})
+		}
+		return nil
+	})
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%v", filename))
+	for res := range(queue) {
+		data, ok := <- res
+		if !ok {
+			break
+		}
+		if _, err := w.Write(data); err != nil {
+			return
+		}
+	}
+	if err := g.Wait(); err != nil{
+		http.Error(w, "Stream disconnected", http.StatusInternalServerError)
+		return
+	}
 }
 
 func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
@@ -151,4 +194,29 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 			}
 	}
 	fmt.Fprintf(w, "Successfully uploaded file!")
+}
+
+func (s *Server) downloadHandler(w http.ResponseWriter, r *http.Request) {
+	req := struct {
+		FileId uuid.UUID `json:"fileId"`
+	}{}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Bad request", http.StatusBadRequest)
+		return
+	}
+	file, err := getFileStatus(context.Background(), req.FileId)
+	if err != nil {
+		fmt.Println(err)
+		http.Error(w, "Backend server error", http.StatusInternalServerError)
+		return
+	}
+	var chunkInfo []Chunk
+	err = retrieveChunkRecords(context.Background(), file.FileId, &chunkInfo)
+	if err != nil {
+		fmt.Println(err)
+		http.Error(w, "Backend server error", http.StatusInternalServerError)
+		return
+	}
+	s.retrieveChunks(w, file.Name, &chunkInfo)
 }
