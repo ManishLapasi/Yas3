@@ -26,14 +26,14 @@ func (r *fakeReader) Read(p []byte) (int, error) {
 
 func BenchmarkStoreChunk(b *testing.B) {
 	const size = 1000<<20
-	s := &Server{config: Config{Store: b.TempDir(), Chunksize: 10, MaxConcurrency: 1}}
+	s := &Server{config: Config{Store: b.TempDir(), Chunksize: 10, MaxUploadConcurrency: 1, MaxDownloadConcurrencyPerFile: 1}}
 
 	b.ResetTimer()
 	b.SetBytes(int64(size))
 
 	for b.Loop(){
 		r := &fakeReader{remaining: size}
-		if _, err := s.storeChunks(r, "bench"); err != nil {
+		if _, err := s.storeChunks(r, "bench", true); err != nil {
 			b.Fatal(err)
 		}
 	}
