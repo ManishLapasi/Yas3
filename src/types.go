@@ -1,17 +1,16 @@
 package main
 
 import (
+	"sync/atomic"
 	"time"
+
 	"github.com/google/uuid"
 )
 
 type Config struct {
 	Host string `json:"host" ini:"host"`
 	Port int `json:"port" ini:"port"`
-	Store string `json:"store" ini:"store"`
 	Chunksize int `json:"chunksize" ini:"chunksize"`
-	MaxUploadConcurrency int `json:"maxuploadconcurrency" ini:"maxuploadconcurrency"`
-	MaxDownloadConcurrencyPerFile int `json:"maxdownloadconcurrencyperfile" ini:"maxdownloadconcurrencyperfile"`
 }
 
 type DBConfig struct {
@@ -25,8 +24,19 @@ type DBConfig struct {
 	ConnectionLifetimeInMinutes int `json:"connectionlifetimeinminutes" ini:"connectionlifetimeinminutes"`
 }
 
+type ConcurrencyConfig struct {
+	MaxGlobalConcurrentWorkers int `json:"maxglobalconcurrentworkers" ini:"maxglobalconcurrentworkers"`
+	MaxUploadConcurrency int `json:"maxuploadconcurrency" ini:"maxuploadconcurrency"`
+	MaxDownloadConcurrencyPerFile int `json:"maxdownloadconcurrencyperfile" ini:"maxdownloadconcurrencyperfile"`
+}
+
+type StoreManager struct {
+	stores []string
+	counter atomic.Int64
+}
+
 type ReadableFromIni interface {
-	Config | DBConfig
+	Config | DBConfig | ConcurrencyConfig
 }
 
 type Metadata struct {
@@ -37,6 +47,7 @@ type Metadata struct {
 type Server struct {
 	metadata Metadata 
 	config Config
+	concurrencyConfig ConcurrencyConfig
 }
 
 type File struct {
