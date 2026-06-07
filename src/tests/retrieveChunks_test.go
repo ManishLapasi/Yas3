@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"yas/types"
+	"yas/server"
 )
 
 type fakeWriter struct {
@@ -33,20 +36,20 @@ func BenchmarkRetrieveChunk(b *testing.B) {
 	const chunkSize = 10
 	const chunkBytes = chunkSize << 20
 
-	chunks := make([]Chunk, numChunks)
+	chunks := make([]types.Chunk, numChunks)
 	for i:= range(numChunks) {
 		body := bytes.Repeat([]byte{byte('A'+i)}, chunkBytes)
 		path := filepath.Join(dir, fmt.Sprintf("%v.%v", "chunk", i))
 		if err := os.WriteFile(path, body, 0o600); err != nil {
 			b.Fatal(fmt.Errorf("Error while setting up benchmark - %v", err))
 		}
-		chunks[i] = Chunk{ChunkIndex: i, ChunkSize: chunkBytes, StoreLoc: path}
+		chunks[i] = types.Chunk{ChunkIndex: i, ChunkSize: chunkBytes, StoreLoc: path}
 	}
-	s := &Server{
-	config: Config{
+	s := &server.Server{
+	Config: types.Config{
 		Chunksize: chunkSize,
 	},
-	concurrencyConfig: ConcurrencyConfig{
+	ConcurrencyConfig: types.ConcurrencyConfig{
 		MaxUploadConcurrency: 5,
 		MaxDownloadConcurrencyPerFile: 10,
 	}}
@@ -54,6 +57,6 @@ func BenchmarkRetrieveChunk(b *testing.B) {
 	b.SetBytes(int64(numChunks)*chunkBytes)
 	b.ResetTimer()
 	for b.Loop() {
-		s.retrieveChunks(&fakeWriter{}, "chunk", &chunks)
+		s.RetrieveChunks(&fakeWriter{}, "chunk", &chunks)
 	}
 }

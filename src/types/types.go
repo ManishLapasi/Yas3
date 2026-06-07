@@ -1,4 +1,4 @@
-package main
+package types 
 
 import (
 	"sync/atomic"
@@ -31,12 +31,12 @@ type ConcurrencyConfig struct {
 }
 
 type StoreManager struct {
-	stores []string
-	counter atomic.Int64
+	Stores []string `json:"stores" ini:"stores"`
+	Seed atomic.Int64 `json:"seed" ini:"seed"`
 }
 
 type ReadableFromIni interface {
-	Config | DBConfig | ConcurrencyConfig
+	Config | DBConfig | ConcurrencyConfig | StoreManager
 }
 
 type Metadata struct {
@@ -46,8 +46,8 @@ type Metadata struct {
 
 type Server struct {
 	metadata Metadata 
-	config Config
-	concurrencyConfig ConcurrencyConfig
+	Config Config
+	ConcurrencyConfig ConcurrencyConfig
 }
 
 type File struct {
