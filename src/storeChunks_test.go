@@ -3,7 +3,7 @@ package main
 import (
 	"io"
 	"testing"
-
+	"sync/atomic"
 	"github.com/google/uuid"
 )
 
@@ -30,14 +30,16 @@ func BenchmarkStoreChunk(b *testing.B) {
 	const size = 1000<<20
 	s := &Server{
 	config: Config{
-		Store: b.TempDir(),
 		Chunksize: 10,
 	},
 	concurrencyConfig: ConcurrencyConfig{
 		MaxUploadConcurrency: 5,
 		MaxDownloadConcurrencyPerFile: 1,
 	}}
-
+	storeManager = StoreManager{
+		stores: []string{b.TempDir()},
+		counter: atomic.Int64{},
+	}
 	b.ResetTimer()
 	b.SetBytes(int64(size))
 	bufPool = make(chan []byte, s.concurrencyConfig.MaxUploadConcurrency)

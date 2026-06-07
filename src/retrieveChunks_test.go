@@ -44,7 +44,6 @@ func BenchmarkRetrieveChunk(b *testing.B) {
 	}
 	s := &Server{
 	config: Config{
-		Store: b.TempDir(),
 		Chunksize: chunkSize,
 	},
 	concurrencyConfig: ConcurrencyConfig{

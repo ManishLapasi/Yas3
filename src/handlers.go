@@ -70,7 +70,7 @@ func (s *Server) storeChunks(part io.Reader, id uuid.UUID, fileName string) (*[]
 				break
 			}
 			chunkName := fmt.Sprintf("%v.%v", fileName, numChunks)
-			chunkPath := fmt.Sprintf("%v/%v", s.config.Store, chunkName)
+			chunkPath := fmt.Sprintf("%v/%v", storeManager.getNextStore(), chunkName)
 			b, n, i, p, c := buf, numBytes, numChunks, chunkPath, chunkName
 			g.Go(func() error {
 				fmt.Printf("Spawning write for chunk %v\n", i)
@@ -168,24 +168,24 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 				overwrite = res
 			case "file":
 				fmt.Printf("Reading part %v\n", part.FileName())
-				if !overwrite{
-					exists, err := checkFileExists(context.Background(), part.FileName())			
+				id, err := checkFileExists(context.Background(), part.FileName())			
+				if err != nil {
+					errString := "Backend server error"
+					http.Error(w, errString, http.StatusInternalServerError)
+					return
+				}
+				if id != uuid.Nil && !overwrite{
+					errString := fmt.Sprintf("File already exists!")
+					http.Error(w, errString, http.StatusBadRequest)
+					return
+				}
+				if id == uuid.Nil {
+					id, err = initializeFile(context.Background(), part.FileName())
 					if err != nil {
-						errString := "Backend server error"
-						http.Error(w, errString, http.StatusInternalServerError)
-						return
-					}
-					if exists {
-						errString := fmt.Sprintf("File already exists!")
+						errString := fmt.Sprintf("Error while initializing file")
 						http.Error(w, errString, http.StatusBadRequest)
 						return
 					}
-				}
-				id, err := initializeFile(context.Background(), part.FileName())
-				if err != nil {
-					errString := fmt.Sprintf("Error while initializing file")
-					http.Error(w, errString, http.StatusBadRequest)
-					return
 				}
 				chunkInfo, numChunks, fileSize, err := s.storeChunks(part, id, part.FileName())
 				if err != nil {

@@ -1,15 +1,18 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
-	"database/sql"
-	_ "github.com/lib/pq"
+	"sync/atomic"
 	"time"
+
+	_ "github.com/lib/pq"
 )
 
 var db *sql.DB
 var bufPool chan []byte
+var storeManager StoreManager
 
 func main() {
 	config, err := readSection[Config]("config.ini", "general") 
@@ -42,10 +45,18 @@ func main() {
 		return
 	}
 
-	s := &Server{config: config, metadata: Metadata{
-		Name: "YAS (Yet Another Store)",
-		Version: "0.1.0",
-	}, concurrencyConfig: concurrencyConfig,}
+	s := &Server{
+		config: config, 
+		metadata: Metadata{
+			Name: "YAS (Yet Another Store)",
+			Version: "0.1.0",
+		}, concurrencyConfig: concurrencyConfig,
+	}
+
+	storeManager = StoreManager{
+		stores: []string{"/tmp/vol1","/tmp/vol2"},
+		counter: atomic.Int64{},
+	}
 	
 	bufPool = make(chan []byte, s.concurrencyConfig.MaxUploadConcurrency)
 	for range s.concurrencyConfig.MaxUploadConcurrency {

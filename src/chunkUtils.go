@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Server) writeChunk(bufPool chan[]byte, buf []byte, numBytes int, index int, chunkPath string, chunkName string, fileId uuid.UUID, chunkInfo *[]Chunk, mu *sync.Mutex) error {
-	fmt.Printf("Starting chunk %v\n", index)
+	fmt.Printf("Starting chunk %v, will be in store %v\n", index, chunkPath)
 	defer func() { bufPool <- buf}() 
 	chunk, err := os.Create(chunkPath)
 	if err != nil {
