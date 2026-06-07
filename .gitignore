@@ -4,3 +4,4 @@ store/**
 **/*.txt
 **/*.log
 **/*.bin
+src/setup_stores.sh

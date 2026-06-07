@@ -1,18 +1,21 @@
-package main
+package dbops 
 
 import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"fmt"
 	"strings"
-
 	"github.com/google/uuid"
+	"yas/types"
 )
 
-func initializeFile(ctx context.Context, fileName string) (uuid.UUID, error) {
+var Db *sql.DB
+
+func InitializeFile(ctx context.Context, fileName string) (uuid.UUID, error) {
 	var id uuid.UUID
-    err := db.QueryRowContext(ctx,
+    err := Db.QueryRowContext(ctx,
         `INSERT INTO yas.files (name) VALUES ($1) RETURNING id`,
         fileName,
     ).Scan(&id)
@@ -22,35 +25,35 @@ func initializeFile(ctx context.Context, fileName string) (uuid.UUID, error) {
     return id, nil
 }
 
-func getFileStatus(ctx context.Context, fileId uuid.UUID) (File, error) {
+func GetFileStatus(ctx context.Context, fileId uuid.UUID) (types.File, error) {
 	if fileId == uuid.Nil {
-		return File{}, fmt.Errorf("Nil UUID, invalid")
+		return types.File{}, fmt.Errorf("Nil UUID, invalid")
 	}
-	fmt.Printf("Checking for file %v\n", fileId)
-	var file File
-	err := db.QueryRowContext(ctx,
+	slog.Info("Checking for file", "fileId", fileId)
+	var file types.File
+	err := Db.QueryRowContext(ctx,
 		`SELECT id, name, size, num_chunks, status, created_at FROM yas.files WHERE id = ($1) LIMIT 1`,
 		fileId,
 	).Scan(&file.FileId, &file.Name, &file.Size, &file.NumChunks, &file.Status, &file.CreatedAt)
 	if err != nil {
-		return File{}, err
+		return types.File{}, err
 	}
 	return file, nil
 }
 
-func updateFileStatus(ctx context.Context, fileId uuid.UUID, status string, fileSize int64, numChunks int) error {
+func UpdateFileStatus(ctx context.Context, fileId uuid.UUID, status string, fileSize int64, numChunks int) error {
 	if fileId == uuid.Nil {
 		return fmt.Errorf("Nil ID")
 	}
-	_, err := db.ExecContext(ctx,
+	_, err := Db.ExecContext(ctx,
 		`UPDATE yas.files SET status=$1, size=$2, num_chunks=$3 where ID=$4`,
 		status, fileSize, numChunks, fileId)
 	return err
 }
 
-func checkFileExists(ctx context.Context, fileName string) (uuid.UUID, error) {
+func CheckFileExists(ctx context.Context, fileName string) (uuid.UUID, error) {
 	res := uuid.Nil
-	err := db.QueryRowContext(ctx, 
+	err := Db.QueryRowContext(ctx, 
 		`SELECT id from yas.files WHERE name = ($1)`,
 		fileName,
 	).Scan(&res)
@@ -60,7 +63,7 @@ func checkFileExists(ctx context.Context, fileName string) (uuid.UUID, error) {
 	return res, err
 }
 
-func addChunkRecords(ctx context.Context, chunkInfo *[]Chunk) error {
+func AddChunkRecords(ctx context.Context, chunkInfo *[]types.Chunk) error {
 	if len(*chunkInfo) == 0 {
         return nil
     }
@@ -75,37 +78,41 @@ func addChunkRecords(ctx context.Context, chunkInfo *[]Chunk) error {
         valueArgs = append(valueArgs, c.FileId, c.ChunkIndex, c.StoreLoc, c.ChunkSize, c.Checksum)
     }
 
-	_, err := db.ExecContext(ctx,
+	_, err := Db.ExecContext(ctx,
 		`DELETE FROM yas.chunks WHERE file_id = $1`,
 	(*chunkInfo)[0].FileId)
 	if err != nil {
-		fmt.Println("File records already exist, error while overwriting")
+		slog.Info("File records already exist, error while overwriting")
 		return err
 	} else {
-		fmt.Println("Successfully deleted older records")
+		slog.Info("Successfully deleted older records")
 	}
 
     query := `INSERT INTO yas.chunks (file_id, chunk_index, store_loc, chunk_size, checksum) VALUES ` +
         strings.Join(valueStrings, ", ")
 
-    _, err = db.ExecContext(ctx, query, valueArgs...)
+    _, err = Db.ExecContext(ctx, query, valueArgs...)
     return err
 }
 
-func retrieveChunkRecords(ctx context.Context, fileId uuid.UUID, chunkInfo *[]Chunk) error {
+func RetrieveChunkRecords(ctx context.Context, fileId uuid.UUID, chunkInfo *[]types.Chunk) error {
 	if fileId == uuid.Nil {
 		return fmt.Errorf("Nil UUID, Invalid")
 	}
-	rows, err := db.QueryContext(ctx,
+	rows, err := Db.QueryContext(ctx,
 		`SELECT chunk_index, store_loc, chunk_size, checksum FROM yas.chunks WHERE file_id = ($1)`,
 		fileId,
 	)
+	if errors.Is(err, sql.ErrNoRows) {
+		slog.Info("No rows")
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("Error while reading chunk information")
 	}
 	defer rows.Close()
 	for rows.Next() {
-		c := Chunk{FileId: fileId}
+		c := types.Chunk{FileId: fileId}
 		err := rows.Scan(&c.ChunkIndex, &c.StoreLoc, &c.ChunkSize, &c.Checksum)
 		if err != nil {
 			return fmt.Errorf("Error while reading chunk information")
