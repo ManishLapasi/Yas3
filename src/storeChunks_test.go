@@ -1,8 +1,10 @@
 package main
 
 import (
-	"testing"
 	"io"
+	"testing"
+	"sync/atomic"
+	"github.com/google/uuid"
 )
 
 type fakeReader struct {
@@ -26,14 +28,28 @@ func (r *fakeReader) Read(p []byte) (int, error) {
 
 func BenchmarkStoreChunk(b *testing.B) {
 	const size = 1000<<20
-	s := &Server{config: Config{Store: b.TempDir(), Chunksize: 10, MaxConcurrency: 1}}
-
+	s := &Server{
+	config: Config{
+		Chunksize: 10,
+	},
+	concurrencyConfig: ConcurrencyConfig{
+		MaxUploadConcurrency: 5,
+		MaxDownloadConcurrencyPerFile: 1,
+	}}
+	storeManager = StoreManager{
+		stores: []string{b.TempDir()},
+		counter: atomic.Int64{},
+	}
 	b.ResetTimer()
 	b.SetBytes(int64(size))
+	bufPool = make(chan []byte, s.concurrencyConfig.MaxUploadConcurrency)
+	for range s.concurrencyConfig.MaxUploadConcurrency {
+		bufPool <- make([]byte, s.config.Chunksize << 20)
+	}
 
 	for b.Loop(){
 		r := &fakeReader{remaining: size}
-		if _, err := s.storeChunks(r, "bench"); err != nil {
+		if _, _, _, err := s.storeChunks(r, uuid.Nil, "bench"); err != nil {
 			b.Fatal(err)
 		}
 	}

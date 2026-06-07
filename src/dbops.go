@@ -48,16 +48,16 @@ func updateFileStatus(ctx context.Context, fileId uuid.UUID, status string, file
 	return err
 }
 
-func checkFileExists(ctx context.Context, fileName string) (bool, error) {
-	res := 0
+func checkFileExists(ctx context.Context, fileName string) (uuid.UUID, error) {
+	res := uuid.Nil
 	err := db.QueryRowContext(ctx, 
-		`SELECT 1 from yas.files WHERE name = ($1)`,
+		`SELECT id from yas.files WHERE name = ($1)`,
 		fileName,
 	).Scan(&res)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return uuid.Nil, nil
 	}
-	return true, err
+	return res, err
 }
 
 func addChunkRecords(ctx context.Context, chunkInfo *[]Chunk) error {
@@ -75,10 +75,20 @@ func addChunkRecords(ctx context.Context, chunkInfo *[]Chunk) error {
         valueArgs = append(valueArgs, c.FileId, c.ChunkIndex, c.StoreLoc, c.ChunkSize, c.Checksum)
     }
 
+	_, err := db.ExecContext(ctx,
+		`DELETE FROM yas.chunks WHERE file_id = $1`,
+	(*chunkInfo)[0].FileId)
+	if err != nil {
+		fmt.Println("File records already exist, error while overwriting")
+		return err
+	} else {
+		fmt.Println("Successfully deleted older records")
+	}
+
     query := `INSERT INTO yas.chunks (file_id, chunk_index, store_loc, chunk_size, checksum) VALUES ` +
         strings.Join(valueStrings, ", ")
 
-    _, err := db.ExecContext(ctx, query, valueArgs...)
+    _, err = db.ExecContext(ctx, query, valueArgs...)
     return err
 }
 

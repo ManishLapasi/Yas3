@@ -13,3 +13,7 @@ func readSection[T ReadableFromIni](cfgFile string, section string) (T, error) {
     err = cfg.Section(section).MapTo(&t)
     return t, err
 }
+
+func (s *StoreManager) getNextStore() string {
+	return s.stores[s.counter.Add(1) % int64(len(s.stores))]
+}

@@ -43,20 +43,7 @@ func (s *Server) fileInfoHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) storeChunks(part io.Reader, fileName string, overwrite bool) (int, error) {
-	if !overwrite {
-		exists, err := checkFileExists(context.Background(), fileName)			
-		if err != nil {
-			return 0, fmt.Errorf("Backend server error")
-		}
-		if exists {
-			return 0, fmt.Errorf("File already exists!")
-		}
-	}
-	id, err := initializeFile(context.Background(), fileName)
-	if err != nil {
-		return 0, err
-	}
+func (s *Server) storeChunks(part io.Reader, id uuid.UUID, fileName string) (*[]Chunk, int, int64, error) {
 	numChunks := 0
 	var readErr error
 	var chunkInfo []Chunk
@@ -83,43 +70,39 @@ func (s *Server) storeChunks(part io.Reader, fileName string, overwrite bool) (i
 				break
 			}
 			chunkName := fmt.Sprintf("%v.%v", fileName, numChunks)
-			chunkPath := fmt.Sprintf("%v/%v", s.config.Store, chunkName)
+			chunkPath := fmt.Sprintf("%v/%v", storeManager.getNextStore(), chunkName)
 			b, n, i, p, c := buf, numBytes, numChunks, chunkPath, chunkName
-			g.Go(func() error { return s.writeChunk(bufPool, b, n, i, p, c, id, &chunkInfo, &m) })
+			g.Go(func() error {
+				fmt.Printf("Spawning write for chunk %v\n", i)
+				return s.writeChunk(bufPool, b, n, i, p, c, id, &chunkInfo, &m) 
+			})
 			numChunks += 1
 			if err == io.EOF || err == io.ErrUnexpectedEOF {
 				fmt.Println("Reached end of input!")
 				break
 			}
 		}
-	if err := g.Wait(); err != nil{
-		return numChunks, err
-	}
-	if readErr != nil {
-		return numChunks, readErr
-	}
-	err = addChunkRecords(context.Background(), &chunkInfo)
-	if err != nil {
-		return numChunks, err
-	}
+
 	fileSize := int64(0)
 	for _, x := range chunkInfo {
 		fileSize += int64(x.ChunkSize)
 	}
-	err = updateFileStatus(context.Background(), id, "complete", fileSize, numChunks)
-	if err != nil {
-		return numChunks, err
+	if err := g.Wait(); err != nil{
+		return &chunkInfo, numChunks, fileSize, err
 	}
-	return numChunks, nil
+	if readErr != nil {
+		return &chunkInfo, numChunks, fileSize, readErr
+	}
+
+	return &chunkInfo, numChunks, fileSize, nil 
 }
 
 func (s *Server) retrieveChunks(w http.ResponseWriter, filename string, chunkInfo *[]Chunk) {
 	numChunks := len(*chunkInfo)
-	queue := make(chan chan []byte, s.config.MaxDownloadConcurrencyPerFile)
+	queue := make(chan chan []byte, s.concurrencyConfig.MaxDownloadConcurrencyPerFile)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(s.config.MaxDownloadConcurrencyPerFile + 1)
 	g.Go(func() error {
 		defer close(queue)
 		for i := 0; i < numChunks; i++ {
@@ -185,9 +168,40 @@ func (s *Server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 				overwrite = res
 			case "file":
 				fmt.Printf("Reading part %v\n", part.FileName())
-				_, err = s.storeChunks(part, part.FileName(), overwrite)
+				id, err := checkFileExists(context.Background(), part.FileName())			
+				if err != nil {
+					errString := "Backend server error"
+					http.Error(w, errString, http.StatusInternalServerError)
+					return
+				}
+				if id != uuid.Nil && !overwrite{
+					errString := fmt.Sprintf("File already exists!")
+					http.Error(w, errString, http.StatusBadRequest)
+					return
+				}
+				if id == uuid.Nil {
+					id, err = initializeFile(context.Background(), part.FileName())
+					if err != nil {
+						errString := fmt.Sprintf("Error while initializing file")
+						http.Error(w, errString, http.StatusBadRequest)
+						return
+					}
+				}
+				chunkInfo, numChunks, fileSize, err := s.storeChunks(part, id, part.FileName())
 				if err != nil {
 					errString := fmt.Sprintf("Error while storing - %v", err)
+					http.Error(w, errString, http.StatusInternalServerError)
+					return
+				}
+				err = addChunkRecords(context.Background(), chunkInfo)
+				if err != nil {
+					errString := fmt.Sprintf("Error while adding chunk records to db - %v", err)
+					http.Error(w, errString, http.StatusInternalServerError)
+					return
+				}
+				err = updateFileStatus(context.Background(), id, "complete", fileSize, numChunks)
+				if err != nil {
+					errString := fmt.Sprintf("Error while updating file status - %v", err)
 					http.Error(w, errString, http.StatusInternalServerError)
 					return
 				}

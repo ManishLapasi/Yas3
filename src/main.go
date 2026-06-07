@@ -1,15 +1,18 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
-	"database/sql"
-	_ "github.com/lib/pq"
+	"sync/atomic"
 	"time"
+
+	_ "github.com/lib/pq"
 )
 
 var db *sql.DB
 var bufPool chan []byte
+var storeManager StoreManager
 
 func main() {
 	config, err := readSection[Config]("config.ini", "general") 
@@ -19,12 +22,7 @@ func main() {
 	}
 	fmt.Println(config)
 	
-	s := &Server{config: config, metadata: Metadata{
-		Name: "YAS (Yet Another Store)",
-		Version: "0.1.0",
-	}}
-	
-	dbConfig, err := readSection[DBConfig]("config.ini", "db")
+		dbConfig, err := readSection[DBConfig]("config.ini", "db")
 	if err != nil {
 		fmt.Printf("Error while loading dbConfig %v\n", err)
 		return
@@ -40,9 +38,28 @@ func main() {
     db.SetMaxOpenConns(dbConfig.MaxOpenConnections)
     db.SetMaxIdleConns(dbConfig.MaxIdleConnections)
     db.SetConnMaxLifetime(time.Duration(dbConfig.ConnectionLifetimeInMinutes) * time.Minute)
+
+	concurrencyConfig, err := readSection[ConcurrencyConfig]("config.ini", "concurrency")
+	if err != nil {
+		fmt.Printf("Error while loading dbConfig %v\n", err)
+		return
+	}
+
+	s := &Server{
+		config: config, 
+		metadata: Metadata{
+			Name: "YAS (Yet Another Store)",
+			Version: "0.1.0",
+		}, concurrencyConfig: concurrencyConfig,
+	}
+
+	storeManager = StoreManager{
+		stores: []string{"/tmp/vol1","/tmp/vol2"},
+		counter: atomic.Int64{},
+	}
 	
-	bufPool = make(chan []byte, s.config.MaxUploadConcurrency)
-	for range s.config.MaxUploadConcurrency {
+	bufPool = make(chan []byte, s.concurrencyConfig.MaxUploadConcurrency)
+	for range s.concurrencyConfig.MaxUploadConcurrency {
 		bufPool <- make([]byte, s.config.Chunksize << 20)
 	}
 
