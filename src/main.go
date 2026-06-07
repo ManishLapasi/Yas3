@@ -19,12 +19,7 @@ func main() {
 	}
 	fmt.Println(config)
 	
-	s := &Server{config: config, metadata: Metadata{
-		Name: "YAS (Yet Another Store)",
-		Version: "0.1.0",
-	}}
-	
-	dbConfig, err := readSection[DBConfig]("config.ini", "db")
+		dbConfig, err := readSection[DBConfig]("config.ini", "db")
 	if err != nil {
 		fmt.Printf("Error while loading dbConfig %v\n", err)
 		return
@@ -40,9 +35,20 @@ func main() {
     db.SetMaxOpenConns(dbConfig.MaxOpenConnections)
     db.SetMaxIdleConns(dbConfig.MaxIdleConnections)
     db.SetConnMaxLifetime(time.Duration(dbConfig.ConnectionLifetimeInMinutes) * time.Minute)
+
+	concurrencyConfig, err := readSection[ConcurrencyConfig]("config.ini", "concurrency")
+	if err != nil {
+		fmt.Printf("Error while loading dbConfig %v\n", err)
+		return
+	}
+
+	s := &Server{config: config, metadata: Metadata{
+		Name: "YAS (Yet Another Store)",
+		Version: "0.1.0",
+	}, concurrencyConfig: concurrencyConfig,}
 	
-	bufPool = make(chan []byte, s.config.MaxUploadConcurrency)
-	for range s.config.MaxUploadConcurrency {
+	bufPool = make(chan []byte, s.concurrencyConfig.MaxUploadConcurrency)
+	for range s.concurrencyConfig.MaxUploadConcurrency {
 		bufPool <- make([]byte, s.config.Chunksize << 20)
 	}
 

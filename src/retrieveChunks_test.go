@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 type fakeWriter struct {
@@ -22,13 +23,15 @@ func (w *fakeWriter) Header() http.Header {
 
 func (w *fakeWriter) WriteHeader(int) {}
 func (w *fakeWriter) Write(p []byte) (int, error) {
+	time.Sleep(20*time.Millisecond)
 	return len(p), nil
 }
 
 func BenchmarkRetrieveChunk(b *testing.B) {
 	dir := b.TempDir()
 	const numChunks = 12
-	const chunkBytes = 64 << 10
+	const chunkSize = 10
+	const chunkBytes = chunkSize << 20
 
 	chunks := make([]Chunk, numChunks)
 	for i:= range(numChunks) {
@@ -39,8 +42,16 @@ func BenchmarkRetrieveChunk(b *testing.B) {
 		}
 		chunks[i] = Chunk{ChunkIndex: i, ChunkSize: chunkBytes, StoreLoc: path}
 	}
+	s := &Server{
+	config: Config{
+		Store: b.TempDir(),
+		Chunksize: chunkSize,
+	},
+	concurrencyConfig: ConcurrencyConfig{
+		MaxUploadConcurrency: 5,
+		MaxDownloadConcurrencyPerFile: 10,
+	}}
 
-	s := &Server{config: Config{Store: b.TempDir(), Chunksize: 10, MaxUploadConcurrency: 1, MaxDownloadConcurrencyPerFile: 1}}
 	b.SetBytes(int64(numChunks)*chunkBytes)
 	b.ResetTimer()
 	for b.Loop() {

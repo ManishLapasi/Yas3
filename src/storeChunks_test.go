@@ -28,12 +28,20 @@ func (r *fakeReader) Read(p []byte) (int, error) {
 
 func BenchmarkStoreChunk(b *testing.B) {
 	const size = 1000<<20
-	s := &Server{config: Config{Store: b.TempDir(), Chunksize: 10, MaxUploadConcurrency: 5, MaxDownloadConcurrencyPerFile: 1}}
+	s := &Server{
+	config: Config{
+		Store: b.TempDir(),
+		Chunksize: 10,
+	},
+	concurrencyConfig: ConcurrencyConfig{
+		MaxUploadConcurrency: 5,
+		MaxDownloadConcurrencyPerFile: 1,
+	}}
 
 	b.ResetTimer()
 	b.SetBytes(int64(size))
-	bufPool = make(chan []byte, s.config.MaxUploadConcurrency)
-	for range s.config.MaxUploadConcurrency {
+	bufPool = make(chan []byte, s.concurrencyConfig.MaxUploadConcurrency)
+	for range s.concurrencyConfig.MaxUploadConcurrency {
 		bufPool <- make([]byte, s.config.Chunksize << 20)
 	}
 

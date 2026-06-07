@@ -99,11 +99,10 @@ func (s *Server) storeChunks(part io.Reader, id uuid.UUID, fileName string) (*[]
 
 func (s *Server) retrieveChunks(w http.ResponseWriter, filename string, chunkInfo *[]Chunk) {
 	numChunks := len(*chunkInfo)
-	queue := make(chan chan []byte, s.config.MaxDownloadConcurrencyPerFile)
+	queue := make(chan chan []byte, s.concurrencyConfig.MaxDownloadConcurrencyPerFile)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(s.config.MaxDownloadConcurrencyPerFile + 1)
 	g.Go(func() error {
 		defer close(queue)
 		for i := 0; i < numChunks; i++ {
