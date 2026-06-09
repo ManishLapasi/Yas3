@@ -10,11 +10,11 @@ import (
 
 	_ "github.com/lib/pq"
 
-	"yas/server"
-	"yas/shared"
-	"yas/types"
-	"yas/utils"
-	"yas/dbops"
+	"yas3/server"
+	"yas3/shared"
+	"yas3/types"
+	"yas3/utils"
+	"yas3/dbops"
 )
 
 func main() {
@@ -47,7 +47,7 @@ func main() {
 	s := &server.Server{
 		Config: config, 
 		Metadata: types.Metadata{
-			Name: "YAS (Yet Another Store)",
+			Name: "YAS3 (Yet Another S3)",
 			Version: "0.1.0",
 		}, ConcurrencyConfig: concurrencyConfig,
 	}

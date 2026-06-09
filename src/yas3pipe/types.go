@@ -1,8 +1,8 @@
-package yas3
+package yas3pipe
 
 import (
 	"encoding/xml"
-	"yas/types"
+	"yas3/types"
 )
 
 type Buckets struct {

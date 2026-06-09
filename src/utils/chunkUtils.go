@@ -11,7 +11,7 @@ import (
 	"sync"
 	"github.com/cespare/xxhash"
 	"github.com/google/uuid"
-	"yas/types"
+	"yas3/types"
 )
 
 func WriteChunk(bufPool chan[]byte, buf []byte, numBytes int, index int, chunkPath string, fileId uuid.UUID, chunkInfo *[]types.Chunk, mu *sync.Mutex) error {

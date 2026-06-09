@@ -6,9 +6,9 @@ import (
 	"sync/atomic"
 	"github.com/google/uuid"
 
-	"yas/types"
-	"yas/server"
-	"yas/shared"
+	"yas3/types"
+	"yas3/server"
+	"yas3/shared"
 )
 
 type fakeReader struct {

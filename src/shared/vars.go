@@ -1,7 +1,7 @@
 package shared
 
 import (
-	"yas/types"
+	"yas3/types"
 )
 
 var BufPool chan []byte

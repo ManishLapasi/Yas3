@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"yas/types"
-	"yas/server"
+	"yas3/types"
+	"yas3/server"
 )
 
 type fakeWriter struct {

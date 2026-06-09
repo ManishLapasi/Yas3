@@ -3,7 +3,7 @@ package utils
 import (
 	"log/slog"
 	"strings"
-	"yas/types"
+	"yas3/types"
 	"gopkg.in/ini.v1"
 )
 

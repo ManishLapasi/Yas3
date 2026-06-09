@@ -15,11 +15,11 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
-	"yas/dbops"
-	"yas/shared"
-	"yas/types"
-	"yas/utils"
-	"yas/yas3"
+	"yas3/dbops"
+	"yas3/shared"
+	"yas3/types"
+	"yas3/utils"
+	"yas3/yas3pipe"
 )
 
 func (s *Server) BaseHandler(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +75,7 @@ func (s *Server) ListHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		switch s.Config.Mode {
 			case "s3":
-				if err := yas3.EncodeBucketsResponse(w, buckets); err != nil {
+				if err := yas3pipe.EncodeBucketsResponse(w, buckets); err != nil {
 					slog.Error("Error", "err", err)
 					//http.Error(w, "Backend server error", http.StatusInternalServerError)
 					return
@@ -101,7 +101,7 @@ func (s *Server) ListHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		switch s.Config.Mode {
 			case "s3":
-				if err := yas3.EncodeObjectsResponse(w, files, bucket, prefix, delimiter); err != nil {
+				if err := yas3pipe.EncodeObjectsResponse(w, files, bucket, prefix, delimiter); err != nil {
 					slog.Error("Error", "err", err)
 					//http.Error(w, "Backend server error", http.StatusInternalServerError)
 					return
@@ -249,7 +249,7 @@ func (s *Server) UploadHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		switch s.Config.Mode {
 			case types.S3Mode:
-				yas3.EncodeCreateBucketsResponse(w, bucket)
+				yas3pipe.EncodeCreateBucketsResponse(w, bucket)
 			case types.DefaultMode:
 				if err := json.NewEncoder(w).Encode(bucket); err != nil {
 					slog.Error("Error", "err", err)

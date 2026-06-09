@@ -1,4 +1,4 @@
-package yas3
+package yas3pipe
 
 import (
 	"encoding/xml"
@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"yas/types"
+	"yas3/types"
 )
 
 func EncodeBucketsResponse(w http.ResponseWriter, buckets []types.Bucket) error {

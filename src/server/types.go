@@ -1,7 +1,7 @@
 package server 
 
 import (
-	"yas/types"
+	"yas3/types"
 )
 
 type Server struct {

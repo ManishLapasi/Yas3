@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"github.com/google/uuid"
-	"yas/types"
+	"yas3/types"
 )
 
 var Db *sql.DB
