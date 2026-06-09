@@ -50,6 +50,10 @@ type Server struct {
 	ConcurrencyConfig ConcurrencyConfig
 }
 
+type Bucket struct {
+	Name string `json:"name"`
+}
+
 type File struct {
 	FileId uuid.UUID `json:"fileId"`
 	Name string `json:"name"`

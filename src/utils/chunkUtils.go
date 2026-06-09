@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 	"github.com/cespare/xxhash"
 	"github.com/google/uuid"
@@ -15,7 +16,14 @@ import (
 
 func WriteChunk(bufPool chan[]byte, buf []byte, numBytes int, index int, chunkPath string, fileId uuid.UUID, chunkInfo *[]types.Chunk, mu *sync.Mutex) error {
 	slog.Info("Starting chunk", "index", index, "location", chunkPath)
-	defer func() { bufPool <- buf}() 
+	defer func() { bufPool <- buf}()
+	dir := filepath.Dir(chunkPath)
+
+	err := os.MkdirAll(dir, 0755)
+	if err != nil {
+		slog.Error("Error", "err", err)
+		return err
+	}
 	chunk, err := os.Create(chunkPath)
 	if err != nil {
 		return err
