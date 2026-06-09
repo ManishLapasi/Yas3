@@ -13,35 +13,112 @@ import (
 
 var Db *sql.DB
 
-func InitializeFile(ctx context.Context, fileName string) (uuid.UUID, error) {
-	var id uuid.UUID
-    err := Db.QueryRowContext(ctx,
-        `INSERT INTO yas.files (name) VALUES ($1) RETURNING id`,
-        fileName,
-    ).Scan(&id)
-    if err != nil {
-        return uuid.Nil, err
-    }
-    return id, nil
+func InitializeBucket(ctx context.Context, bucketName string) (error) {
+	_, err := Db.ExecContext(ctx,
+		`INSERT INTO yas.buckets (name) VALUES ($1)`,
+		bucketName,
+	)
+	return err
 }
 
-func GetFileStatus(ctx context.Context, fileId uuid.UUID) (types.File, error) {
-	if fileId == uuid.Nil {
-		return types.File{}, fmt.Errorf("Nil UUID, invalid")
+func CheckBucketExists(ctx context.Context, bucketName string) (bool, error) {
+	var name string
+	err := Db.QueryRowContext(ctx,
+		`SELECT name FROM yas.buckets WHERE (name) = ($1)`,
+		bucketName,
+	).Scan(&name)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		} else {
+			return false, err
+		}
 	}
-	slog.Info("Checking for file", "fileId", fileId)
+	return true, nil
+}
+
+func GetBuckets(ctx context.Context) ([]types.Bucket, error) {
+	var buckets []types.Bucket
+	rows, err := Db.QueryContext(ctx,
+		`SELECT name FROM yas.buckets`,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return buckets, nil
+		}
+		return buckets, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		bucket := types.Bucket{}
+		err = rows.Scan(&bucket.Name)
+		if err != nil { return buckets, err }
+		buckets = append(buckets, bucket)
+	}
+	return buckets, nil
+}
+
+func ListObjects(ctx context.Context, bucketName string) ([]types.File, error) {
+	var files []types.File
+	rows, err := Db.QueryContext(ctx,
+		`SELECT id, name, size, num_chunks, status, created_at FROM yas.files WHERE bucket_name = ($1)`,
+		bucketName,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return files, nil
+		}
+		return files, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		file := types.File{}
+		err = rows.Scan(&file.FileId,&file.Name, &file.Size, &file.NumChunks, &file.Status, &file.CreatedAt)
+		if err != nil { return files, err }
+		files = append(files, file)
+	}
+	return files, nil
+}
+
+func InitializeObject(ctx context.Context, bucketName string, objectName string) (types.File, error) {
+	var file types.File
+	bucketExists, err := CheckBucketExists(ctx, bucketName)
+	if err != nil {
+		return file, err
+	}
+	if !bucketExists {
+		if err := InitializeBucket(ctx, bucketName); err != nil {return file, err}
+	}
+    err = Db.QueryRowContext(ctx,
+        `INSERT INTO yas.files (name, bucket_name) VALUES ($1, $2) RETURNING id, name, size, num_chunks, status, created_at`,
+        objectName, bucketName,
+    ).Scan(&file.FileId, &file.Name, &file.Size, &file.NumChunks, &file.Status, &file.CreatedAt)
+    if err != nil {
+        return types.File{}, err
+    }
+    return file, nil
+}
+
+func GetObjectStatus(ctx context.Context, bucketName string, objectName string) (types.File, error) {
+	if objectName == "" {
+		return types.File{}, fmt.Errorf("Empty string, invalid")
+	}
+	slog.Info("Checking for object", "bucket", bucketName, "object", objectName)
 	var file types.File
 	err := Db.QueryRowContext(ctx,
-		`SELECT id, name, size, num_chunks, status, created_at FROM yas.files WHERE id = ($1) LIMIT 1`,
-		fileId,
+		`SELECT id, name, size, num_chunks, status, created_at FROM yas.files WHERE name = ($1) AND bucket_name = ($2) LIMIT 1`,
+		objectName, bucketName,
 	).Scan(&file.FileId, &file.Name, &file.Size, &file.NumChunks, &file.Status, &file.CreatedAt)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return types.File{}, nil
+		}
 		return types.File{}, err
 	}
 	return file, nil
 }
 
-func UpdateFileStatus(ctx context.Context, fileId uuid.UUID, status string, fileSize int64, numChunks int) error {
+func UpdateObjectStatus(ctx context.Context, fileId uuid.UUID, status string, fileSize int64, numChunks int) error {
 	if fileId == uuid.Nil {
 		return fmt.Errorf("Nil ID")
 	}
@@ -49,18 +126,6 @@ func UpdateFileStatus(ctx context.Context, fileId uuid.UUID, status string, file
 		`UPDATE yas.files SET status=$1, size=$2, num_chunks=$3 where ID=$4`,
 		status, fileSize, numChunks, fileId)
 	return err
-}
-
-func CheckFileExists(ctx context.Context, fileName string) (uuid.UUID, error) {
-	res := uuid.Nil
-	err := Db.QueryRowContext(ctx, 
-		`SELECT id from yas.files WHERE name = ($1)`,
-		fileName,
-	).Scan(&res)
-	if errors.Is(err, sql.ErrNoRows) {
-		return uuid.Nil, nil
-	}
-	return res, err
 }
 
 func AddChunkRecords(ctx context.Context, chunkInfo *[]types.Chunk) error {

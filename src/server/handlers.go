@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
 	"sync"
 	"slices"
 	"cmp"
@@ -28,26 +26,51 @@ func (s *Server) BaseHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) FileInfoHandler(w http.ResponseWriter, r *http.Request) {
-	req := struct {
-		FileId uuid.UUID `json:"fileId"`
-	}{}
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Bad request", http.StatusBadRequest)
+func (s *Server) ListHandler(w http.ResponseWriter, r *http.Request) {
+	bucket, object := utils.GetBucketAndKey(r.URL.Path)
+	if bucket == "" {
+		slog.Info("No bucket specified, listing all buckets")
+		buckets, err := dbops.GetBuckets(context.Background())
+		if err != nil {
+			slog.Error("Error", "err", err)
+			http.Error(w, "Backend server error", http.StatusInternalServerError)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(buckets); err != nil {
+			slog.Error("Error", "err", err)
+			http.Error(w, "Backend server error", http.StatusInternalServerError)
+			return
+		}
 		return
 	}
-	file, err := dbops.GetFileStatus(context.Background(), req.FileId)
+	if object == "" {
+		files, err := dbops.ListObjects(context.Background(), bucket)
+		if err != nil {
+			slog.Error("Error", "err", err)
+			http.Error(w, "Backend server error", http.StatusInternalServerError)
+			return
+		}
+		if err = json.NewEncoder(w).Encode(files); err != nil {
+			slog.Error("Error", "err", err)
+			http.Error(w, "Backend server error", http.StatusInternalServerError)
+			return
+		}
+		return
+	}
+	file, err := dbops.GetObjectStatus(context.Background(), bucket, object)
 	if err != nil {
 		slog.Error("Error", "err", err)
 		http.Error(w, "Backend server error", http.StatusInternalServerError)
 		return
 	}
-	if err := json.NewEncoder(w).Encode(file); err != nil {
+	var chunkInfo []types.Chunk
+	err = dbops.RetrieveChunkRecords(context.Background(), file.FileId, &chunkInfo)
+	if err != nil {
 		slog.Error("Error", "err", err)
 		http.Error(w, "Backend server error", http.StatusInternalServerError)
 		return
 	}
+	s.RetrieveChunks(w, object, &chunkInfo)
 }
 
 func (s *Server) StoreChunks(part io.Reader, id uuid.UUID, fileName string, chunkInfo *[]types.Chunk) (int, int64, error) {
@@ -147,114 +170,71 @@ func (s *Server) RetrieveChunks(w http.ResponseWriter, filename string, chunkInf
 }
 
 func (s *Server) UploadHandler(w http.ResponseWriter, r *http.Request) {
-	reader, err := r.MultipartReader()
-	if err != nil {
-		http.Error(w, "Failed to read multipart", http.StatusBadRequest)
-		slog.Error("Error", "err", err)
+	bucket, object := utils.GetBucketAndKey(r.URL.Path)
+	if bucket == "" {
+		slog.Error("Error", "err", "Empty bucket name")
+		http.Error(w, "Empty bucket specified", http.StatusBadRequest)
 		return
 	}
-	var overwrite bool
-	for {
-		part, err := reader.NextPart()
-		if err == io.EOF {
-			break
-		}
+	if object == "" {
+		err := dbops.InitializeBucket(context.Background(), bucket)
 		if err != nil {
-			http.Error(w, "Failed to read part", http.StatusBadRequest)
+			slog.Error("Error", "err", err)
+			http.Error(w, "Backend server error", http.StatusInternalServerError)
 			return
 		}
-		switch part.FormName() {
-			case "overwrite":
-				buf := new(strings.Builder)
-				_, err := io.Copy(buf, part)
-				if err != nil {
-					http.Error(w, "Error while reading flag", http.StatusInternalServerError)
-					return
-				}
-				res, err := strconv.ParseBool(buf.String())
-				if err != nil {
-					http.Error(w, "Error while parsing flag", http.StatusBadRequest)
-					return
-				}
-				overwrite = res
-			case "file":
-				slog.Info("Reading part", "filename", part.FileName())
-				id, err := dbops.CheckFileExists(context.Background(), part.FileName())			
-				if err != nil {
-					slog.Error("Error", "err", err)
-					http.Error(w, "Backend server error", http.StatusInternalServerError)
-					return
-				}
-				if id != uuid.Nil && !overwrite{
-					http.Error(w, "File already exists!", http.StatusBadRequest)
-					return
-				}
-				if id == uuid.Nil {
-					id, err = dbops.InitializeFile(context.Background(), part.FileName())
-					if err != nil {
-						slog.Error("Error", "err", err)
-						http.Error(w, "Error while initializing file", http.StatusBadRequest)
-						return
-					}
-				}
-				oldChunkInfo := []types.Chunk{}
-				dbops.RetrieveChunkRecords(context.Background(), id, &oldChunkInfo)
-				chunkInfo := []types.Chunk{}
-				numChunks, fileSize, err := s.StoreChunks(part, id, part.FileName(), &chunkInfo)
-				if err != nil {
-					slog.Error("Error", "err", err)
-					http.Error(w, "Error while storing chunks", http.StatusInternalServerError)
-					return
-				}
-				err = dbops.AddChunkRecords(context.Background(), &chunkInfo)
-				if err != nil {
-					slog.Error("Error", "err", err)
-					http.Error(w, "Error while adding chunk records to db", http.StatusInternalServerError)
-					return
-				}
-				err = dbops.UpdateFileStatus(context.Background(), id, "complete", fileSize, numChunks)
-				if err != nil {
-					slog.Error("Error", "err", err)
-					http.Error(w, "Error while updating file status", http.StatusInternalServerError)
-					return
-				}
-				slog.Info("Chunk counts", "previous", len(oldChunkInfo), "new", len(chunkInfo))
-				slices.SortFunc(oldChunkInfo, func(a, b types.Chunk) int { return cmp.Compare(a.ChunkIndex, b.ChunkIndex) })
-				slices.SortFunc(chunkInfo, func(a, b types.Chunk) int { return cmp.Compare(a.ChunkIndex, b.ChunkIndex) })
-				for i:=0;i<len(oldChunkInfo);i++{
-					if i >= len(chunkInfo) {
-						utils.DeleteChunk(oldChunkInfo[i])
-					} else if oldChunkInfo[i].StoreLoc != chunkInfo[i].StoreLoc {
-						utils.DeleteChunk(oldChunkInfo[i])
-					}
-				}
-				
-			}
+		if err := json.NewEncoder(w).Encode(bucket); err != nil {
+			slog.Error("Error", "err", err)
+			http.Error(w, "Backend server error", http.StatusInternalServerError)
+			return
+		}
+		return
+	}
+	slog.Info("Reading object", "bucket", bucket, "object", object)
+	file, err := dbops.GetObjectStatus(context.Background(), bucket, object)			
+	if err != nil {
+		slog.Error("Error", "err", err)
+		http.Error(w, "Backend server error", http.StatusInternalServerError)
+		return
+	}
+	if file.FileId == uuid.Nil {
+		file, err = dbops.InitializeObject(context.Background(), bucket, object)
+		if err != nil {
+			slog.Error("Error", "err", err)
+			http.Error(w, "Error while initializing file", http.StatusBadRequest)
+			return
+		}
+	}
+	oldChunkInfo := []types.Chunk{}
+	dbops.RetrieveChunkRecords(context.Background(), file.FileId, &oldChunkInfo)
+	chunkInfo := []types.Chunk{}
+	numChunks, fileSize, err := s.StoreChunks(r.Body, file.FileId, file.Name, &chunkInfo)
+	if err != nil {
+		slog.Error("Error", "err", err)
+		http.Error(w, "Error while storing chunks", http.StatusInternalServerError)
+		return
+	}
+	err = dbops.AddChunkRecords(context.Background(), &chunkInfo)
+	if err != nil {
+		slog.Error("Error", "err", err)
+		http.Error(w, "Error while adding chunk records to db", http.StatusInternalServerError)
+		return
+	}
+	err = dbops.UpdateObjectStatus(context.Background(), file.FileId, "complete", fileSize, numChunks)
+	if err != nil {
+		slog.Error("Error", "err", err)
+		http.Error(w, "Error while updating file status", http.StatusInternalServerError)
+		return
+	}
+	slog.Info("Chunk counts", "previous", len(oldChunkInfo), "new", len(chunkInfo))
+	slices.SortFunc(oldChunkInfo, func(a, b types.Chunk) int { return cmp.Compare(a.ChunkIndex, b.ChunkIndex) })
+	slices.SortFunc(chunkInfo, func(a, b types.Chunk) int { return cmp.Compare(a.ChunkIndex, b.ChunkIndex) })
+	for i:=0;i<len(oldChunkInfo);i++{
+		if i >= len(chunkInfo) {
+			utils.DeleteChunk(oldChunkInfo[i])
+		} else if oldChunkInfo[i].StoreLoc != chunkInfo[i].StoreLoc {
+			utils.DeleteChunk(oldChunkInfo[i])
+		}
 	}
 	fmt.Fprintf(w, "Successfully uploaded file!")
-}
-
-func (s *Server) DownloadHandler(w http.ResponseWriter, r *http.Request) {
-	req := struct {
-		FileId uuid.UUID `json:"fileId"`
-	}{}
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Bad request", http.StatusBadRequest)
-		return
-	}
-	file, err := dbops.GetFileStatus(context.Background(), req.FileId)
-	if err != nil {
-		slog.Error("Error", "err", err)
-		http.Error(w, "Backend server error", http.StatusInternalServerError)
-		return
-	}
-	var chunkInfo []types.Chunk
-	err = dbops.RetrieveChunkRecords(context.Background(), file.FileId, &chunkInfo)
-	if err != nil {
-		slog.Error("Error", "err", err)
-		http.Error(w, "Backend server error", http.StatusInternalServerError)
-		return
-	}
-	s.RetrieveChunks(w, file.Name, &chunkInfo)
 }

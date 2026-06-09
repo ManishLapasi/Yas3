@@ -17,7 +17,6 @@ import (
 	"yas/dbops"
 )
 
-
 func main() {
     slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
         AddSource: true,
@@ -74,10 +73,8 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", s.BaseHandler)
-	mux.HandleFunc("POST /fileInfo", s.FileInfoHandler)
-	mux.HandleFunc("POST /upload", s.UploadHandler)
-	mux.HandleFunc("POST /download", s.DownloadHandler)
+	mux.HandleFunc("GET /", s.ListHandler)
+	mux.HandleFunc("PUT /", s.UploadHandler)
 	if err := http.ListenAndServe(fmt.Sprintf("%v:%v", s.Config.Host, s.Config.Port), mux); err != nil {
 		slog.Error("Server error", "err", err)
 	}
