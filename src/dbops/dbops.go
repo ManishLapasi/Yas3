@@ -15,13 +15,14 @@ var Db *sql.DB
 
 func InitializeBucket(ctx context.Context, bucketName string) (error) {
 	_, err := Db.ExecContext(ctx,
-		`INSERT INTO yas.buckets (name) VALUES ($1)`,
+		`INSERT INTO yas.buckets (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`,
 		bucketName,
 	)
 	return err
 }
 
 func CheckBucketExists(ctx context.Context, bucketName string) (bool, error) {
+	slog.Info("Checking if bucket exists", "bucket", bucketName)
 	var name string
 	err := Db.QueryRowContext(ctx,
 		`SELECT name FROM yas.buckets WHERE (name) = ($1)`,
@@ -80,6 +81,32 @@ func ListObjects(ctx context.Context, bucketName string) ([]types.File, error) {
 	return files, nil
 }
 
+
+func ListObjectsWithPrefix(ctx context.Context, bucketName string, prefix string) ([]types.File, error) {
+	var files []types.File
+	rows, err := Db.QueryContext(ctx,
+		`SELECT id, name, size, num_chunks, status, created_at FROM yas.files
+		 WHERE bucket_name = ($1) AND name LIKE ($2) || '%'
+		 ORDER BY name
+		 `,
+		bucketName, prefix,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return files, nil
+		}
+		return files, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		file := types.File{}
+		err = rows.Scan(&file.FileId,&file.Name, &file.Size, &file.NumChunks, &file.Status, &file.CreatedAt)
+		if err != nil { return files, err }
+		files = append(files, file)
+	}
+	return files, nil
+
+}
 func InitializeObject(ctx context.Context, bucketName string, objectName string) (types.File, error) {
 	var file types.File
 	bucketExists, err := CheckBucketExists(ctx, bucketName)

@@ -1,9 +1,9 @@
 package utils
 
 import (
+	"log/slog"
 	"strings"
 	"yas/types"
-
 	"gopkg.in/ini.v1"
 )
 
@@ -19,14 +19,17 @@ func ReadSection[T types.ReadableFromIni](cfgFile string, section string) (T, er
 
 func GetBucketAndKey(input string) (string, string) {
 	p := strings.TrimPrefix(input, "/")
-	if p == "" {
-		return "", "" 
+	bucket, key := "", ""
+	if p != "" {
+		idx := strings.Index(p, "/")
+		if idx == -1 {
+			bucket = p
+		} else {
+			bucket, key = p[:idx], p[idx+1:]
+		}
 	}
-	idx := strings.Index(p, "/")
-	if idx == -1 {
-		return p, ""
-	}
-	return p[:idx], p[idx+1:]
+	slog.Info("Bucket and Key", "bucket", bucket, "key", key)
+	return bucket, key 
 }
 
 

@@ -1,22 +1,24 @@
-package server 
+package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"io"
+	"log/slog"
 	"net/http"
-	"sync"
 	"slices"
-	"cmp"
+	"strconv"
+	"sync"
+
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
-	"yas/types"
-	"yas/utils"
 	"yas/dbops"
 	"yas/shared"
+	"yas/types"
+	"yas/utils"
 	"yas/yas3"
 )
 
@@ -25,6 +27,40 @@ func (s *Server) BaseHandler(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(s.Metadata); err != nil {
 		http.Error(w, "Backend server error", http.StatusInternalServerError)
 	}
+}
+
+func (s *Server) HeadHandler(w http.ResponseWriter, r *http.Request) {
+	bucket, object := utils.GetBucketAndKey(r.URL.Path)
+	if bucket == "" {
+		slog.Info("No bucket specified, listing all buckets")
+		_, err := dbops.GetBuckets(context.Background())
+		if err != nil {
+			slog.Error("Error", "err", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if object == "" {
+		_, err := dbops.ListObjects(context.Background(), bucket)
+		if err != nil {
+			slog.Error("Error", "err", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+	file, err := dbops.GetObjectStatus(context.Background(), bucket, object)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+    w.Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))
+    w.Header().Set("Content-Type", "application/octet-stream")
+    w.Header().Set("ETag", "randometag")
+    w.Header().Set("Last-Modified", file.CreatedAt.UTC().Format(http.TimeFormat))
+    w.WriteHeader(http.StatusOK)
 }
 
 func (s *Server) ListHandler(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +77,7 @@ func (s *Server) ListHandler(w http.ResponseWriter, r *http.Request) {
 			case "s3":
 				if err := yas3.EncodeBucketsResponse(w, buckets); err != nil {
 					slog.Error("Error", "err", err)
-					http.Error(w, "Backend server error", http.StatusInternalServerError)
+					//http.Error(w, "Backend server error", http.StatusInternalServerError)
 					return
 				}
 			default:
@@ -54,17 +90,29 @@ func (s *Server) ListHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if object == "" {
-		files, err := dbops.ListObjects(context.Background(), bucket)
+		q := r.URL.Query()
+		prefix := q.Get("prefix")
+		delimiter := q.Get("delimiter")
+		files, err := dbops.ListObjectsWithPrefix(context.Background(), bucket, prefix)
 		if err != nil {
 			slog.Error("Error", "err", err)
 			http.Error(w, "Backend server error", http.StatusInternalServerError)
 			return
 		}
-		if err = json.NewEncoder(w).Encode(files); err != nil {
-			slog.Error("Error", "err", err)
-			http.Error(w, "Backend server error", http.StatusInternalServerError)
-			return
-		}
+		switch s.Config.Mode {
+			case "s3":
+				if err := yas3.EncodeObjectsResponse(w, files, bucket, prefix, delimiter); err != nil {
+					slog.Error("Error", "err", err)
+					//http.Error(w, "Backend server error", http.StatusInternalServerError)
+					return
+				}
+			default:
+				if err := json.NewEncoder(w).Encode(files); err != nil {
+					slog.Error("Error", "err", err)
+					http.Error(w, "Backend server error", http.StatusInternalServerError)
+					return
+				}
+			}
 		return
 	}
 	file, err := dbops.GetObjectStatus(context.Background(), bucket, object)
@@ -80,6 +128,13 @@ func (s *Server) ListHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Backend server error", http.StatusInternalServerError)
 		return
 	}
+	slog.Info("file info", "file", file)
+	slog.Info("chunk info", "chunks", chunkInfo)
+    w.Header().Set("Content-Type", "application/octet-stream")
+    w.Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))
+    w.Header().Set("ETag", "whatever")
+    w.Header().Set("Last-Modified", file.CreatedAt.UTC().Format(http.TimeFormat))
+    w.WriteHeader(http.StatusOK)
 	s.RetrieveChunks(w, object, &chunkInfo)
 }
 
@@ -163,7 +218,6 @@ func (s *Server) RetrieveChunks(w http.ResponseWriter, filename string, chunkInf
 		}
 		return nil
 	})
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%v", filename))
 	for res := range(queue) {
 		data, ok := <- res
 		if !ok {
@@ -193,10 +247,14 @@ func (s *Server) UploadHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Backend server error", http.StatusInternalServerError)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(bucket); err != nil {
-			slog.Error("Error", "err", err)
-			http.Error(w, "Backend server error", http.StatusInternalServerError)
-			return
+		switch s.Config.Mode {
+			case types.S3Mode:
+				yas3.EncodeCreateBucketsResponse(w, bucket)
+			case types.DefaultMode:
+				if err := json.NewEncoder(w).Encode(bucket); err != nil {
+					slog.Error("Error", "err", err)
+					http.Error(w, "Backend server error", http.StatusInternalServerError)
+				}
 		}
 		return
 	}
