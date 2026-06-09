@@ -73,8 +73,10 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	slog.Info("Mode", "mode", s.Config.Mode)
 	mux.HandleFunc("GET /", s.ListHandler)
 	mux.HandleFunc("PUT /", s.UploadHandler)
+
 	if err := http.ListenAndServe(fmt.Sprintf("%v:%v", s.Config.Host, s.Config.Port), mux); err != nil {
 		slog.Error("Server error", "err", err)
 	}

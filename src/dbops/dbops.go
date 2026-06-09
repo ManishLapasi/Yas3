@@ -40,7 +40,7 @@ func CheckBucketExists(ctx context.Context, bucketName string) (bool, error) {
 func GetBuckets(ctx context.Context) ([]types.Bucket, error) {
 	var buckets []types.Bucket
 	rows, err := Db.QueryContext(ctx,
-		`SELECT name FROM yas.buckets`,
+		`SELECT name, created_at FROM yas.buckets`,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -51,7 +51,7 @@ func GetBuckets(ctx context.Context) ([]types.Bucket, error) {
 	defer rows.Close()
 	for rows.Next() {
 		bucket := types.Bucket{}
-		err = rows.Scan(&bucket.Name)
+		err = rows.Scan(&bucket.Name, &bucket.CreationDate)
 		if err != nil { return buckets, err }
 		buckets = append(buckets, bucket)
 	}

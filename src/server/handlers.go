@@ -17,6 +17,7 @@ import (
 	"yas/utils"
 	"yas/dbops"
 	"yas/shared"
+	"yas/yas3"
 )
 
 func (s *Server) BaseHandler(w http.ResponseWriter, r *http.Request) {
@@ -36,11 +37,20 @@ func (s *Server) ListHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Backend server error", http.StatusInternalServerError)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(buckets); err != nil {
-			slog.Error("Error", "err", err)
-			http.Error(w, "Backend server error", http.StatusInternalServerError)
-			return
-		}
+		switch s.Config.Mode {
+			case "s3":
+				if err := yas3.EncodeBucketsResponse(w, buckets); err != nil {
+					slog.Error("Error", "err", err)
+					http.Error(w, "Backend server error", http.StatusInternalServerError)
+					return
+				}
+			default:
+				if err := json.NewEncoder(w).Encode(buckets); err != nil {
+					slog.Error("Error", "err", err)
+					http.Error(w, "Backend server error", http.StatusInternalServerError)
+					return
+				}
+			}
 		return
 	}
 	if object == "" {

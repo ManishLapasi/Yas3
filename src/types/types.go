@@ -7,9 +7,17 @@ import (
 	"github.com/google/uuid"
 )
 
+type Mode string
+
+const (
+	DefaultMode	Mode = "default"
+	S3Mode		Mode = "s3"
+)
+
 type Config struct {
 	Host string `json:"host" ini:"host"`
 	Port int `json:"port" ini:"port"`
+	Mode Mode `json:"mode" ini:"mode"`
 	Chunksize int `json:"chunksize" ini:"chunksize"`
 }
 
@@ -45,13 +53,14 @@ type Metadata struct {
 }
 
 type Server struct {
-	metadata Metadata 
+	metadata Metadata
 	Config Config
 	ConcurrencyConfig ConcurrencyConfig
 }
 
 type Bucket struct {
 	Name string `json:"name"`
+	CreationDate time.Time `json:"creationDate"`
 }
 
 type File struct {
