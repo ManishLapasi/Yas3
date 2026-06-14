@@ -1,0 +1,7 @@
+*.env
+*.ini
+store/**
+**/*.txt
+**/*.log
+**/*.bin
+setup_stores.sh
